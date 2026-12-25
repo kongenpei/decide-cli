@@ -107,7 +107,7 @@ function parseProviderFlag(raw: string | undefined): ProviderId | undefined {
       code: "INVALID_PROVIDER",
       detail: `Unknown provider '${raw}'. Expected 'jev' or 'gemini'.`,
       supported: ["jev", "gemini"],
-      hint: "Use --provider jev or select a named profile with -P <profile>.",
+      hint: "Use --provider jev|gemini or select a named profile with -P <profile>.",
     },
   });
 }

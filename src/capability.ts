@@ -19,6 +19,7 @@ const DEFAULT_JEV_MODALITIES = [
 
 const DEFAULT_GEMINI_MODALITIES = [
   "text",
+  "json",
   "image/png",
   "image/jpeg",
   "image/webp",

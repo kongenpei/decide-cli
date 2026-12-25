@@ -77,7 +77,7 @@ FLAGS:
       --no <desc>               Optional negative boundary description
   -i, --input <text|@file|->    Input text/JSON (defaults to stdin when piped)
       --json-input              Parse input as structured JSON state
-  -f, --file <path>             Attach image file (repeatable)
+  -f, --file <path>             Attach media file (repeatable)
   -P, --profile <name>          Named profile from config.yaml
   -p, --provider <jev|gemini>   Protocol family
   -m, --model <name>            Model name
@@ -96,7 +96,7 @@ USAGE:
 FLAGS:
   -o, --option <key[=desc]>     Option key and optional description (repeatable)
   -i, --input <text|@file|->    Input text/JSON (defaults to stdin when piped)
-  -f, --file <path>             Attach image file (repeatable)
+  -f, --file <path>             Attach media file (repeatable)
   -P, --profile <name>          Named profile from config.yaml
   -p, --provider <jev|gemini>   Protocol family
   -m, --model <name>            Model name
@@ -111,7 +111,7 @@ USAGE:
 FLAGS:
   -l, --level <desc>            Ordered level description from lowest to highest (2..255)
   -i, --input <text|@file|->    Input text/JSON (defaults to stdin when piped)
-  -f, --file <path>             Attach image file (repeatable)
+  -f, --file <path>             Attach media file (repeatable)
   -P, --profile <name>          Named profile from config.yaml
   -p, --provider <jev|gemini>   Protocol family
   -m, --model <name>            Model name

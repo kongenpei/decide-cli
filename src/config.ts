@@ -195,8 +195,36 @@ export function resolveConfig(args: {
   const { overrides, configFile } = args;
 
   // Precedence: CLI -P > DECIDE_PROFILE env > spec.profile > config.default_profile
-  const requestedProfile =
-    overrides.profile ?? env["DECIDE_PROFILE"] ?? overrides.specProfile ?? configFile?.default_profile;
+  // Ignore blank DECIDE_PROFILE="" and avoid leaking a lower-precedence profile whose
+  // provider conflicts with an explicitly requested provider.
+  const rawEnvProfile = env["DECIDE_PROFILE"]?.trim();
+  const envProfile = rawEnvProfile && rawEnvProfile.length > 0 ? rawEnvProfile : undefined;
+  const envProvider = parseProviderEnv(env["DECIDE_PROVIDER"]);
+  const lowerProfile = envProfile ?? overrides.specProfile ?? configFile?.default_profile;
+  const lowerProfileProvider =
+    lowerProfile !== undefined ? configFile?.profiles?.[lowerProfile]?.provider : undefined;
+
+  let requestedProfile: string | undefined;
+  if (overrides.profile !== undefined) {
+    requestedProfile = overrides.profile;
+  } else if (overrides.provider !== undefined) {
+    // Explicit CLI -p without -P: only keep a lower-precedence profile if it matches the requested provider
+    requestedProfile =
+      lowerProfileProvider === overrides.provider ? lowerProfile : undefined;
+  } else if (envProfile !== undefined || overrides.specProfile !== undefined) {
+    requestedProfile = envProfile ?? overrides.specProfile;
+  } else {
+    const nonCliProvider = overrides.specProvider ?? envProvider;
+    const defaultProfileName = configFile?.default_profile;
+    const defaultProfileProvider =
+      defaultProfileName !== undefined
+        ? configFile?.profiles?.[defaultProfileName]?.provider
+        : undefined;
+    requestedProfile =
+      nonCliProvider !== undefined && defaultProfileProvider !== nonCliProvider
+        ? undefined
+        : defaultProfileName;
+  }
 
   let profileConfig: ProfileConfig | undefined;
   let activeProfileName: ProfileName | undefined;
@@ -206,7 +234,7 @@ export function resolveConfig(args: {
     const wasExplicitlyRequested =
       overrides.profile !== undefined ||
       overrides.specProfile !== undefined ||
-      env["DECIDE_PROFILE"] !== undefined;
+      envProfile !== undefined;
 
     if (!found) {
       if (wasExplicitlyRequested || configFile?.default_profile === requestedProfile) {

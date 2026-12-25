@@ -309,6 +309,21 @@ export const JevWireResponseSchema = z.object({
   latency_ms: z.number().optional(),
 });
 
+export const GeminiWireUsageSchema = z.object({
+  total_tokens: z.number().optional(),
+  total_input_tokens: z.number().optional(),
+  total_output_tokens: z.number().optional(),
+  input_tokens: z.number().optional(),
+  output_tokens: z.number().optional(),
+});
+
+export const GeminiWireResponseSchema = z.object({
+  model: z.string().optional(),
+  answers: z.record(z.string(), z.unknown()),
+  usage: GeminiWireUsageSchema.optional(),
+  latency_ms: z.number().optional(),
+});
+
 export const WireAnswerSchemas = {
   noul: WireNoulAnswerSchema,
   choice: WireChoiceAnswerSchema,
