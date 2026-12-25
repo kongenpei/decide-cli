@@ -1,6 +1,6 @@
 {
   "name": "decide-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Fast, structured probabilistic decision CLI for System One APIs",
   "license": "MIT",
   "type": "module",
@@ -22,6 +22,7 @@
     "decision",
     "system-one",
     "jev",
+    "gemini",
     "probabilistic",
     "gate"
   ],

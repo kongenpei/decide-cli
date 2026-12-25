@@ -1,6 +1,6 @@
 # decide-cli (`decide`)
 
-Fast, structured probabilistic decision CLI for System One APIs (`jev` protocol family, with `gemini` reserved for Phase 2). Ships as a single zero-dependency JavaScript bundle (~87 KB tarball) that runs natively on **Node.js 20+** and **Bun**.
+Fast, structured probabilistic decision CLI for System One APIs — supports both the **`jev`** protocol family and **Google Gemini Decisions API** (`gemini-decision-2` / `gemini-decision-1`). Ships as a single zero-dependency JavaScript bundle (~88 KB tarball) that runs natively on **Node.js 20+** and **Bun**.
 
 ## Features
 
@@ -25,7 +25,10 @@ npm install -g decide-cli
 # Or run directly without installing
 npx decide-cli --help
 
-# Quick Yes/No decision (flat JSON output, zero metadata noise by default)
+# Quick Yes/No decision with Gemini Decisions API (uses GEMINI_API_KEY)
+echo "Duplicate charge on my order, refund today." | decide yesno "Requests a refund?" -p gemini --stats
+
+# Or use your default profile / JEV_API_KEY
 echo "Duplicate charge on my order, refund today." | decide yesno "Requests a refund?"
 
 # Show latency & tokens on stderr without polluting stdout
@@ -33,6 +36,9 @@ echo "Duplicate charge" | decide yesno "Requests a refund?" --stats
 
 # Enforce a 3-state gate in shell scripts (0=pass, 1=fail, 3=uncertain)
 git diff | decide gate "Safe to auto-merge?" --pass 0.90 --fail 0.15
+
+# Compare two profiles on the same JSONL dataset (e.g. JEV vs Gemini)
+decide diff -s ticket.yaml -P my-gateway,gemini --dataset eval.jsonl --report table
 ```
 
 ## Profile Configuration (`~/.config/decide-cli/config.yaml`)
@@ -62,6 +68,11 @@ profiles:
       max_images: 4
       max_image_base64_mb: 6
       allowed_modalities: [text, json, image/png, image/jpeg, image/webp]
+
+  gemini:
+    provider: gemini
+    api_key_env: GEMINI_API_KEY
+    model: gemini-decision-2
 ```
 
 ## Development & Verification
