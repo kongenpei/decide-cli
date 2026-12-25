@@ -1,0 +1,48 @@
+{
+  "name": "decide-cli",
+  "version": "0.1.0",
+  "description": "Fast, structured probabilistic decision CLI for System One APIs",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "decide": "./dist/decide.js"
+  },
+  "files": [
+    "dist/decide.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "cli",
+    "ai",
+    "agent",
+    "decision",
+    "system-one",
+    "jev",
+    "probabilistic",
+    "gate"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kongenpei/decide-cli.git"
+  },
+  "homepage": "https://github.com/kongenpei/decide-cli#readme",
+  "bugs": {
+    "url": "https://github.com/kongenpei/decide-cli/issues"
+  },
+  "scripts": {
+    "dev": "bun run src/cli.ts",
+    "check": "bun check",
+    "build": "bun build src/cli.ts --target=node --minify --outfile dist/decide.js && node -e \"require('node:fs').chmodSync('dist/decide.js', 0o755)\"",
+    "prepublishOnly": "bun run check && bun run build && bun test --parallel",
+    "test": "bun test --parallel"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  }
+}
