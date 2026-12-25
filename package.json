@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "decide": "./dist/decide.js"
+    "decide": "dist/decide.js"
   },
   "files": [
     "dist/decide.js",
