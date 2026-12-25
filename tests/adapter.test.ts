@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveConfig, resolveRequestUrl } from "../src/config.ts";
 import { readMediaFiles } from "../src/io.ts";
+import { GeminiAdapter } from "../src/providers/gemini.ts";
 import { JevAdapter } from "../src/providers/jev.ts";
 import { executeCanonicalRequest } from "../src/runner.ts";
 import { normalizeCompat } from "../src/schemas.ts";
@@ -548,5 +549,337 @@ describe("JevAdapter protocol & compat knobs", () => {
         explicitEndpoint: "https://proxy.example.com/custom/path",
       }),
     ).toBe("https://proxy.example.com/custom/path");
+  });
+});
+
+describe("GeminiAdapter protocol, multimodal inputs, and config isolation", () => {
+  function makeGeminiConfig(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
+    const base = resolveConfig({
+      overrides: {
+        provider: "gemini",
+        baseUrl: serverUrl,
+        apiKey: "gemini-test-key",
+        model: "gemini-decision-2",
+      },
+      configFile: undefined,
+      env: {},
+    });
+    return { ...base, ...overrides };
+  }
+
+  test("translates yesno (with inlined yes/no), choice, and score to Gemini wire format and preserves noul confidence", async () => {
+    nextResponseFactory = () =>
+      Response.json({
+        answers: {
+          refund: { type: "noul", noul: 0.96, confidence: 0.96 },
+          queue: {
+            type: "choice",
+            choice: "billing",
+            probabilities: { billing: 0.91, shipping: 0.09 },
+            confidence: 0.91,
+          },
+          urgency: {
+            type: "score",
+            score: 1.7,
+            probabilities: { "0": 0.05, "1": 0.2, "2": 0.75 },
+            legend: { "0": "Low", "1": "Medium", "2": "High" },
+            confidence: 0.75,
+          },
+        },
+        usage: {
+          total_tokens: 180,
+          total_input_tokens: 180,
+          total_output_tokens: 0,
+        },
+      });
+
+    const adapter = new GeminiAdapter();
+    const res = await adapter.execute(
+      {
+        state: { kind: "text", value: "Charged twice, refund today" },
+        files: [],
+        decisions: {
+          refund: {
+            type: "yesno",
+            prompt: "Requests refund?",
+            yes: "Explicitly asks for money back",
+            no: "No refund request",
+          },
+          queue: {
+            type: "choice",
+            prompt: "Queue?",
+            options: { billing: "Payments", shipping: "Delivery" },
+          },
+          urgency: {
+            type: "score",
+            prompt: "Urgency?",
+            levels: ["Low", "Medium", "High"],
+          },
+        },
+      },
+      makeGeminiConfig(),
+    );
+
+    expect(captured).toHaveLength(1);
+    const wire = captured[0];
+    expect(wire?.path).toBe("/v1beta/decisions");
+    expect(wire?.headers["x-goog-api-key"]).toBe("gemini-test-key");
+    expect(wire?.headers["authorization"]).toBeUndefined();
+    expect(wire?.body["model"]).toBe("gemini-decision-2");
+    expect(wire?.body["input"]).toBe("Charged twice, refund today");
+    expect(wire?.body["state"]).toBeUndefined();
+
+    const qs = wire?.body["questions"] as Record<string, Record<string, unknown>>;
+    expect(qs["refund"]?.["type"]).toBe("noul");
+    expect(qs["refund"]?.["criteria"]).toBeUndefined();
+    expect(String(qs["refund"]?.["instructions"])).toContain("Yes: Explicitly asks for money back");
+    expect(String(qs["refund"]?.["instructions"])).toContain("No: No refund request");
+    expect(qs["queue"]).toEqual({
+      type: "choice",
+      instructions: "Queue?",
+      criteria: { billing: "Payments", shipping: "Delivery" },
+    });
+    expect(qs["urgency"]).toEqual({
+      type: "score",
+      instructions: "Urgency?",
+      criteria: ["Low", "Medium", "High"],
+    });
+
+    expect(res.answers["refund"]?.type).toBe("noul");
+    if (res.answers["refund"]?.type === "noul") {
+      expect(Number(res.answers["refund"].probability)).toBe(0.96);
+      expect(res.answers["refund"].confidence).toBe(0.96);
+    }
+    expect(res.answers["queue"]).toEqual({
+      type: "choice",
+      winner: "billing",
+      distribution: { billing: 0.91, shipping: 0.09 },
+      confidence: 0.91,
+    });
+    expect(res.answers["urgency"]).toEqual({
+      type: "score",
+      score: 1.7,
+      max: 2,
+      distribution: { "0": 0.05, "1": 0.2, "2": 0.75 },
+      legend: { "0": "Low", "1": "Medium", "2": "High" },
+      confidence: 0.75,
+    });
+    expect(res.meta.usage).toEqual({ input_tokens: 180, output_tokens: 0 });
+  });
+
+  test("encodes multimodal image + PDF inputs and omits empty text part for media-only requests", async () => {
+    const adapter = new GeminiAdapter();
+    const files = await readMediaFiles([pngPath, pdfPath]);
+
+    const withText = adapter.prepareRequest(
+      {
+        state: { kind: "text", value: "Inspect attachments" },
+        files,
+        decisions: { ok: { type: "yesno", prompt: "Valid?" } },
+      },
+      makeGeminiConfig(),
+    );
+    expect(withText.body["input"]).toEqual([
+      { type: "text", text: "Inspect attachments" },
+      { type: "image", data: files[0]?.rawBase64, mime_type: "image/png" },
+      { type: "document", data: files[1]?.rawBase64, mime_type: "application/pdf" },
+    ]);
+
+    const mediaOnly = adapter.prepareRequest(
+      {
+        state: { kind: "text", value: "" },
+        files: files.slice(0, 1),
+        decisions: { ok: { type: "yesno", prompt: "Dark image?" } },
+      },
+      makeGeminiConfig(),
+    );
+    expect(mediaOnly.body["input"]).toEqual([
+      { type: "image", data: files[0]?.rawBase64, mime_type: "image/png" },
+    ]);
+
+    // Audio, video, and JSON state encoding + unsupported MIME rejection
+    const audioVideoPrepared = adapter.prepareRequest(
+      {
+        state: { kind: "json", value: { ticket_id: 42, urgent: true } },
+        files: [
+          {
+            path: "/tmp/a.mp3",
+            mimeType: "audio/mpeg",
+            byteSize: 4,
+            estimatedBase64Bytes: 8,
+            rawBase64: "AAAA",
+            base64Bytes: 4,
+          },
+          {
+            path: "/tmp/v.mp4",
+            mimeType: "video/mp4",
+            byteSize: 4,
+            estimatedBase64Bytes: 8,
+            rawBase64: "BBBB",
+            base64Bytes: 4,
+          },
+        ],
+        decisions: { ok: { type: "yesno", prompt: "Valid?" } },
+      },
+      makeGeminiConfig(),
+    );
+    expect(audioVideoPrepared.body["input"]).toEqual([
+      { type: "text", text: '{"ticket_id":42,"urgent":true}' },
+      { type: "audio", data: "AAAA", mime_type: "audio/mpeg" },
+      { type: "video", data: "BBBB", mime_type: "video/mp4" },
+    ]);
+
+    expect(() =>
+      adapter.prepareRequest(
+        {
+          state: { kind: "text", value: "x" },
+          files: [
+            {
+              path: "/tmp/a.bin",
+              mimeType: "application/octet-stream",
+              byteSize: 4,
+              estimatedBase64Bytes: 8,
+              rawBase64: "AAAA",
+              base64Bytes: 4,
+            },
+          ],
+          decisions: { ok: { type: "yesno", prompt: "Valid?" } },
+        },
+        makeGeminiConfig(),
+      ),
+    ).toThrow(CliError);
+  });
+
+  test("enforces Gemini capabilities (rejects box with 0 HTTP calls; allows noul min_confidence gate) and isolates -p gemini from JEV default_profile", async () => {
+    const files = await readMediaFiles([pngPath]);
+    await expectCliError(
+      () =>
+        executeCanonicalRequest({
+          request: {
+            state: { kind: "text", value: "" },
+            files,
+            decisions: { target: { type: "box", prompt: "logo" } },
+          },
+          config: makeGeminiConfig(),
+          dryRun: false,
+        }),
+      { exitCode: EXIT_CODE.PROVIDER_ERROR, code: "UNSUPPORTED_PRIMITIVE" },
+    );
+    expect(captured.length).toBe(0);
+
+    // Gemini supports noul confidence, so min_confidence gate evaluates cleanly
+    nextResponseFactory = () =>
+      Response.json({
+        answers: { safe: { type: "noul", noul: 0.92, confidence: 0.65 } },
+        usage: { total_input_tokens: 50, total_output_tokens: 0 },
+      });
+
+    const outcome = await executeCanonicalRequest({
+      request: {
+        state: { kind: "text", value: "test" },
+        files: [],
+        decisions: {
+          safe: {
+            type: "yesno",
+            prompt: "Safe?",
+            gate: { kind: "forward", pass: 0.85, fail: 0.2, min_confidence: 0.8 },
+          },
+        },
+      },
+      config: makeGeminiConfig(),
+      dryRun: false,
+    });
+    expect(outcome.kind).toBe("result");
+    if (outcome.kind === "result") {
+      expect(outcome.value.answers["safe"]?.gate?.verdict).toBe("uncertain");
+    }
+
+    // Explicit -p gemini must NOT inherit a default_profile or DECIDE_PROFILE configured for provider: jev
+    const jevConfigFile = {
+      default_profile: "jev-default",
+      profiles: {
+        "jev-default": {
+          provider: "jev" as const,
+          base_url: "https://api.example.com",
+          api_key_env: "JEV_CUSTOM_KEY",
+          model: "custom-jev-model",
+        },
+      },
+    };
+    for (const envCase of [
+      { JEV_CUSTOM_KEY: "wrong-key", GEMINI_API_KEY: "real-gemini-key" },
+      { JEV_CUSTOM_KEY: "wrong-key", GEMINI_API_KEY: "real-gemini-key", DECIDE_PROFILE: "jev-default" },
+      { JEV_CUSTOM_KEY: "wrong-key", GEMINI_API_KEY: "real-gemini-key", DECIDE_PROFILE: "" },
+    ]) {
+      const resolved = resolveConfig({
+        overrides: { provider: "gemini" },
+        configFile: jevConfigFile,
+        env: envCase,
+      });
+      expect(resolved.provider).toBe("gemini");
+      expect(resolved.profile).toBeUndefined();
+      expect(resolved.baseUrl).toBe("https://generativelanguage.googleapis.com");
+      expect(resolved.endpointPath).toBe("/v1beta/decisions");
+      expect(resolved.model).toBe("gemini-decision-2");
+      expect(resolved.authHeader).toBe("x-goog-api-key");
+      expect(String(resolved.apiKey)).toBe("real-gemini-key");
+    }
+
+    // Dry-run redacts x-goog-api-key and allows JSON state input on Gemini
+    const dryOutcome = await executeCanonicalRequest({
+      request: {
+        state: { kind: "json", value: { order_id: "ord_1" } },
+        files: [],
+        decisions: { ok: { type: "yesno", prompt: "Valid?" } },
+      },
+      config: makeGeminiConfig(),
+      dryRun: true,
+    });
+    expect(dryOutcome.kind).toBe("dry_run");
+    if (dryOutcome.kind === "dry_run") {
+      expect(dryOutcome.preview.request.headers["x-goog-api-key"]).toBe("[REDACTED]");
+      expect(dryOutcome.preview.request.body["input"]).toBe('{"order_id":"ord_1"}');
+    }
+  });
+
+  test("maps Gemini HTTP 400 error payloads (string code & numeric code + status) to PROVIDER_ERROR", async () => {
+    nextResponseFactory = () =>
+      Response.json(
+        { error: { code: "invalid_request", message: "Bad parameter" } },
+        { status: 400 },
+      );
+
+    const adapter = new GeminiAdapter();
+    await expectCliError(
+      () =>
+        adapter.execute(
+          {
+            state: { kind: "text", value: "hello" },
+            files: [],
+            decisions: { q: { type: "yesno", prompt: "ok?" } },
+          },
+          makeGeminiConfig(),
+        ),
+      { exitCode: EXIT_CODE.PROVIDER_ERROR, code: "invalid_request" },
+    );
+
+    nextResponseFactory = () =>
+      Response.json(
+        { error: { code: 400, status: "INVALID_ARGUMENT", message: "Invalid argument" } },
+        { status: 400 },
+      );
+
+    await expectCliError(
+      () =>
+        adapter.execute(
+          {
+            state: { kind: "text", value: "hello" },
+            files: [],
+            decisions: { q: { type: "yesno", prompt: "ok?" } },
+          },
+          makeGeminiConfig(),
+        ),
+      { exitCode: EXIT_CODE.PROVIDER_ERROR, code: "INVALID_ARGUMENT" },
+    );
   });
 });
